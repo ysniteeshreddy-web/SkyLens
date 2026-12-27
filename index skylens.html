@@ -1,0 +1,522 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Skylens — What's That Plane?</title>
+<meta name="claude:search" content="Skylens is a heads-up plane identifier built for Meta Ray-Ban Display smart glasses, styled as a glowing amber sci-fi targeting HUD. Aim the center reticle at a plane in the sky and it locks on, showing flight number, route, altitude, speed and distance, with a mini radar scope and compass ribbon. Demo mode: drag or arrow keys to look around, P for demo aircraft. Looks like a golden wireframe cockpit HUD over a starfield. Also called a flight radar, plane spotter, or ADS-B viewer for smart glasses.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@500;600;700&display=swap" rel="stylesheet">
+<style>
+  /* Meta Ray-Ban Display: 600x600 additive waveguide.
+     Inside the stage: pure black = transparent on glasses.
+     Amber targeting-HUD aesthetic. Card shows ONLY on reticle lock. */
+  * { margin:0; padding:0; box-sizing:border-box; }
+  :root{
+    --amber:#ffc877; --amber-hi:#ffe3b0; --amber-dim:#8f7347;
+    --glow:rgba(255,190,100,.55); --cyan:#9ff2ff; --ok:#7dffa8; --warn:#ffd166;
+    --panel:rgba(18,13,4,.78); --line:rgba(255,200,120,.5);
+  }
+  html,body {
+    width:100%; height:100%; overflow:hidden;
+    background:#05070f; color:var(--amber);
+    font-family:'Rajdhani','Segoe UI',system-ui,sans-serif;
+    user-select:none; touch-action:none;
+  }
+  body{
+    display:flex; align-items:center; justify-content:center;
+    background:
+      radial-gradient(1px 1px at 12% 22%, #cfe6ff 60%, transparent 61%),
+      radial-gradient(1px 1px at 78% 12%, #ffffff 60%, transparent 61%),
+      radial-gradient(1.5px 1.5px at 62% 82%, #bcd7ff 60%, transparent 61%),
+      radial-gradient(1px 1px at 32% 68%, #e8f1ff 60%, transparent 61%),
+      radial-gradient(1px 1px at 88% 56%, #ffffff 60%, transparent 61%),
+      radial-gradient(900px 500px at 70% 20%, #16223f 0%, transparent 70%),
+      radial-gradient(800px 600px at 20% 80%, #1a1430 0%, transparent 70%),
+      #05070f;
+  }
+  #app { position:relative; width:600px; height:600px; flex:0 0 auto;
+         transform-origin:center center; background:#000; }
+
+  @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+  /* ---- Compass ribbon ---- */
+  #ribbonWrap {
+    position:absolute; top:14px; left:50%; transform:translateX(-50%);
+    width:520px; height:58px; overflow:hidden;
+  }
+  #ribbon { position:absolute; top:4px; left:0; height:100%; white-space:nowrap; }
+  .tick { position:absolute; top:32px; width:1.5px; height:9px; background:var(--amber-dim); }
+  .tick.major { top:24px; height:17px; background:var(--amber); box-shadow:0 0 6px var(--glow); }
+  .tickLabel {
+    position:absolute; top:2px; transform:translateX(-50%);
+    font-size:17px; font-weight:700; color:var(--amber-hi); letter-spacing:3px;
+    text-shadow:0 0 8px var(--glow);
+  }
+  #hdgReadout{
+    position:absolute; top:64px; left:50%; transform:translateX(-50%);
+    font-size:15px; font-weight:700; letter-spacing:2px; color:var(--cyan);
+    text-shadow:0 0 7px rgba(159,242,255,.6);
+  }
+  #ribbonCenter {
+    position:absolute; top:8px; left:50%; transform:translateX(-50%);
+    width:0; height:0;
+    border-left:7px solid transparent; border-right:7px solid transparent;
+    border-top:10px solid var(--cyan);
+    filter:drop-shadow(0 0 7px var(--cyan));
+  }
+  #ribbonFrame{
+    position:absolute; top:10px; left:50%; transform:translateX(-50%);
+    width:534px; height:50px; pointer-events:none;
+    border:1px solid rgba(255,200,120,.22); border-radius:8px;
+    -webkit-mask-image:linear-gradient(90deg,transparent,#000 12%,#000 88%,transparent);
+            mask-image:linear-gradient(90deg,transparent,#000 12%,#000 88%,transparent);
+  }
+
+  /* ---- Targeting reticle ---- */
+  #reticle {
+    position:absolute; top:50%; left:50%; transform:translate(-50%,-50%);
+    width:140px; height:140px; border-radius:50%;
+    border:1.5px solid rgba(255,200,120,.35);
+    pointer-events:none; transition:border-color .2s, box-shadow .2s;
+  }
+  #reticle .arc{
+    position:absolute; inset:-7px; border-radius:50%;
+    border:2px solid transparent; border-top-color:rgba(255,200,120,.45);
+    animation:spin 6s linear infinite;
+  }
+  @keyframes spin{to{transform:rotate(360deg)}}
+  #reticle .dot{
+    position:absolute; top:50%; left:50%; width:3px; height:3px;
+    transform:translate(-50%,-50%); border-radius:50%;
+    background:rgba(255,200,120,.6);
+  }
+  #reticle.lock{
+    border-color:var(--cyan);
+    box-shadow:0 0 22px rgba(159,242,255,.35), inset 0 0 18px rgba(159,242,255,.12);
+  }
+  #reticle.lock .arc{ border-top-color:var(--cyan); animation-duration:1.6s; }
+  /* corner brackets appear on lock */
+  .br{ position:absolute; width:22px; height:22px; opacity:0; transition:opacity .15s; }
+  #reticle.lock .br{ opacity:1; }
+  .br::before{ content:''; position:absolute; inset:0; border:2.5px solid var(--cyan);
+               filter:drop-shadow(0 0 6px var(--cyan)); }
+  .br.tl{ top:-18px; left:-18px; } .br.tl::before{ border-right:0; border-bottom:0; }
+  .br.tr{ top:-18px; right:-18px;} .br.tr::before{ border-left:0;  border-bottom:0; }
+  .br.bl{ bottom:-18px; left:-18px;} .br.bl::before{ border-right:0; border-top:0; }
+  .br.br2{ bottom:-18px; right:-18px;} .br.br2::before{ border-left:0; border-top:0; }
+
+  /* ---- Plane markers ---- */
+  .planeMark {
+    position:absolute; transform:translate(-50%,-50%);
+    width:40px; height:40px; pointer-events:none;
+    transition:left .25s linear, top .25s linear;
+  }
+  .planeMark svg{ width:100%; height:100%;
+    filter:drop-shadow(0 0 7px var(--glow)); }
+  .planeMark svg path{ fill:var(--amber); }
+  .planeMark.sel svg path{ fill:#fff; }
+  .planeMark.sel svg{ filter:drop-shadow(0 0 10px var(--cyan)) drop-shadow(0 0 20px rgba(159,242,255,.5)); }
+  .planeMark .cs {
+    position:absolute; top:40px; left:50%; transform:translateX(-50%);
+    font-size:14px; font-weight:600; letter-spacing:2px;
+    color:var(--amber-hi); white-space:nowrap; text-shadow:0 0 6px var(--glow);
+  }
+  .planeMark.sel .cs{ color:#fff; }
+
+  /* ---- Contact data panel: ONLY visible on lock ---- */
+  #card {
+    position:absolute; bottom:20px; left:50%; transform:translateX(-50%) translateY(8px);
+    width:552px; padding:11px 18px 11px;
+    background:var(--panel);
+    border:1px solid var(--line); border-radius:10px;
+    box-shadow:0 0 16px rgba(255,190,100,.18), inset 0 0 22px rgba(255,190,100,.05);
+    opacity:0; pointer-events:none;
+    transition:opacity .18s ease, transform .18s ease;
+  }
+  #card.show{ opacity:1; transform:translateX(-50%) translateY(0); }
+  #cardHead{ display:flex; justify-content:space-between; align-items:baseline;
+             border-bottom:1px solid rgba(255,200,120,.28); padding-bottom:5px; }
+  .ptitle{ font-size:14px; font-weight:700; letter-spacing:4px; color:var(--amber-hi);
+           text-shadow:0 0 8px var(--glow); }
+  #lockTag{ font-size:13px; font-weight:700; letter-spacing:3px; color:var(--cyan);
+            text-shadow:0 0 7px rgba(159,242,255,.6); }
+  #cs { font-size:31px; font-weight:700; color:#fff; letter-spacing:4px;
+        text-shadow:0 0 14px var(--glow); }
+  #route { font-size:20px; font-weight:600; color:var(--cyan); letter-spacing:2px;
+           text-shadow:0 0 8px rgba(159,242,255,.5); }
+  #stats { display:flex; justify-content:space-between; margin-top:8px; }
+  #stats .row{ text-align:center; min-width:100px; }
+  #stats .lbl{ font-size:12px; font-weight:600; letter-spacing:3px; color:var(--amber-dim); }
+  #stats .val{ font-size:20px; font-weight:700; color:var(--ok); letter-spacing:1px;
+               text-shadow:0 0 8px rgba(125,255,168,.4); }
+
+  /* ---- Mini radar scope (bottom-left) ---- */
+  #scope{
+    position:absolute; left:18px; bottom:20px; width:110px; height:110px;
+  }
+  #scopeCanvas{ width:110px; height:110px; }
+  #scopeLbl{
+    position:absolute; top:-16px; left:2px; font-size:11px; font-weight:700;
+    letter-spacing:3px; color:var(--amber-dim);
+  }
+
+  /* ---- Hint arrow toward nearest contact ---- */
+  #turnArrow {
+    position:absolute; top:50%; font-size:50px; color:var(--warn);
+    text-shadow:0 0 16px var(--warn); transform:translateY(-50%);
+    display:none; pointer-events:none;
+  }
+
+  /* ---- Status / badges / brand ---- */
+  #status {
+    position:absolute; top:96px; left:50%; transform:translateX(-50%);
+    font-size:15px; font-weight:600; letter-spacing:3px; color:var(--amber-dim);
+    text-align:center; text-transform:uppercase;
+  }
+  #simBadge {
+    position:absolute; left:14px; top:12px; font-size:11px; font-weight:600;
+    letter-spacing:2px; padding:3px 9px; display:none;
+    border:1px solid var(--warn); color:var(--warn); border-radius:8px;
+    background:rgba(30,22,6,.6);
+  }
+  #brand{
+    position:absolute; right:18px; bottom:24px; font-size:13px; font-weight:700;
+    letter-spacing:5px; color:var(--amber-dim);
+  }
+  #counter {
+    position:absolute; right:18px; bottom:42px; font-size:13px; font-weight:600;
+    letter-spacing:2px; color:var(--amber-dim); text-transform:uppercase; text-align:right;
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="simBadge">SIM — DRAG/ARROWS: LOOK · P: DEMO</div>
+  <div id="ribbonFrame"></div>
+  <div id="ribbonWrap"><div id="ribbon"></div><div id="ribbonCenter"></div></div>
+  <div id="hdgReadout">HDG 000°</div>
+  <div id="status">starting sensors…</div>
+  <div id="reticle">
+    <div class="arc"></div><div class="dot"></div>
+    <div class="br tl"></div><div class="br tr"></div>
+    <div class="br bl"></div><div class="br br2"></div>
+  </div>
+  <div id="turnArrow">➤</div>
+  <div id="planes"></div>
+  <div id="scope"><div id="scopeLbl">SCOPE</div><canvas id="scopeCanvas" width="220" height="220"></canvas></div>
+  <div id="counter"></div>
+  <div id="brand">SKYLENS</div>
+  <div id="card">
+    <div id="cardHead">
+      <span class="ptitle">CONTACT DATA</span>
+      <span id="lockTag">◆ TARGET LOCK</span>
+    </div>
+    <div style="display:flex; justify-content:space-between; align-items:baseline; margin-top:5px;">
+      <span id="cs">—</span>
+      <span id="route"></span>
+    </div>
+    <div id="stats">
+      <div class="row"><div class="lbl">ALTITUDE</div><div class="val" id="alt">—</div></div>
+      <div class="row"><div class="lbl">SPEED</div><div class="val" id="spd">—</div></div>
+      <div class="row"><div class="lbl">DISTANCE</div><div class="val" id="dist">—</div></div>
+      <div class="row"><div class="lbl">BEARING</div><div class="val" id="dir">—</div></div>
+    </div>
+  </div>
+</div>
+
+<script>
+/* ================================================================
+   Skylens — "aim the reticle at a plane, know what it is"
+   Target: Meta Ray-Ban Display web app (600x600)
+   Engine: GPS + head orientation -> bearing/elevation match
+   Lock rule: contact data shows ONLY while a plane sits inside
+   the center reticle; look away and the HUD goes quiet.
+   Data: adsb.lol public ADS-B API (free, no key) + route lookup.
+   Fallback: SIM mode (drag / arrow keys) + demo planes.
+   ================================================================ */
+
+const FOV_H = 40;          // degrees of azimuth across 600px
+const FOV_V = 40;          // degrees of elevation across 600px
+const LOCK_DEG = 6;        // plane within this angle of center = reticle lock
+const FETCH_MS = 8000;
+const RADIUS_NM = 40;
+const SCOPE_KM = 45;       // mini radar range
+
+const state = {
+  lat: null, lon: null,
+  heading: 0, pitch: 25,
+  planes: [], routes: {},
+  sim: false, haveOrient: false,
+};
+
+/* ---------------- math ---------------- */
+const R = 6371000, D2R = Math.PI/180;
+function haversine(lat1,lon1,lat2,lon2){
+  const dLat=(lat2-lat1)*D2R, dLon=(lon2-lon1)*D2R;
+  const a=Math.sin(dLat/2)**2+Math.cos(lat1*D2R)*Math.cos(lat2*D2R)*Math.sin(dLon/2)**2;
+  return 2*R*Math.asin(Math.sqrt(a));
+}
+function bearingTo(lat1,lon1,lat2,lon2){
+  const φ1=lat1*D2R, φ2=lat2*D2R, Δλ=(lon2-lon1)*D2R;
+  const y=Math.sin(Δλ)*Math.cos(φ2);
+  const x=Math.cos(φ1)*Math.sin(φ2)-Math.sin(φ1)*Math.cos(φ2)*Math.cos(Δλ);
+  return (Math.atan2(y,x)/D2R+360)%360;
+}
+const wrap180 = d => ((d+540)%360)-180;
+
+/* ---------------- sensors ---------------- */
+function startGPS(){
+  if(!navigator.geolocation){ enterSim('no geolocation'); return; }
+  navigator.geolocation.watchPosition(
+    p => { state.lat=p.coords.latitude; state.lon=p.coords.longitude; },
+    _ => { if(state.lat==null) enterSim('GPS denied'); },
+    { enableHighAccuracy:true, maximumAge:5000, timeout:8000 }
+  );
+}
+function onOrient(e){
+  let heading = null;
+  if (typeof e.webkitCompassHeading === 'number') heading = e.webkitCompassHeading;
+  else if (e.absolute && typeof e.alpha === 'number') heading = 360 - e.alpha;
+  if (heading != null){
+    state.haveOrient = true;
+    state.heading = (heading+360)%360;
+    if (typeof e.beta === 'number') state.pitch = Math.max(-20, Math.min(85, e.beta - 60));
+  }
+}
+function startOrientation(){
+  window.addEventListener('deviceorientationabsolute', onOrient, true);
+  window.addEventListener('deviceorientation', onOrient, true);
+  setTimeout(()=>{ if(!state.haveOrient) enterSim('no orientation sensor'); }, 2500);
+}
+function enterSim(why){
+  if(state.sim) return;
+  state.sim = true;
+  document.getElementById('simBadge').style.display='block';
+  if(state.lat==null){ state.lat=34.05; state.lon=-80.97; }
+  setStatus('SIM: '+why);
+  setTimeout(()=>{ if(!state.planes.length) demoPlanes(); }, 1500);
+}
+
+/* ---------------- data: adsb.lol ---------------- */
+async function fetchPlanes(){
+  if(state.lat==null) return;
+  try{
+    const u=`https://api.adsb.lol/v2/point/${state.lat.toFixed(4)}/${state.lon.toFixed(4)}/${RADIUS_NM}`;
+    const r=await fetch(u);
+    if(!r.ok) throw 0;
+    const j=await r.json();
+    const ac=(j.ac||[]).filter(a=>a.lat!=null && a.lon!=null);
+    state.planes = ac.map(a=>({
+      cs:(a.flight||a.r||a.hex||'UNKN').trim(),
+      lat:a.lat, lon:a.lon,
+      altM:(a.alt_baro==='ground'?0:(a.alt_baro||a.alt_geom||0))*0.3048,
+      spdK:Math.round((a.gs||0)*1.852),
+      trk:(typeof a.track==='number'?a.track:0),
+      hex:a.hex
+    }));
+    lookupRoutes();
+  }catch(e){ /* keep old list */ }
+}
+async function lookupRoutes(){
+  const need = state.planes.filter(p=>p.cs && !(p.cs in state.routes)).slice(0,8);
+  if(!need.length) return;
+  try{
+    const r = await fetch('https://api.adsb.lol/api/0/routeset',{
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({planes:need.map(p=>({callsign:p.cs,lat:p.lat,lng:p.lon}))})
+    });
+    if(!r.ok) throw 0;
+    const j = await r.json();
+    (j||[]).forEach(rt=>{
+      if(rt && rt.callsign){
+        const legs=(rt._airports||[]).map(a=>a.iata||a.icao).filter(Boolean);
+        state.routes[rt.callsign] = legs.length>=2 ? legs.join(' → ') : '';
+      }
+    });
+  }catch(e){ need.forEach(p=>state.routes[p.cs]=''); }
+}
+function demoPlanes(){
+  const mk=(cs,brg,dKm,altM,spd,trk)=>({
+    cs, hex:cs, trk,
+    lat: state.lat + (dKm/111)*Math.cos(brg*D2R),
+    lon: state.lon + (dKm/(111*Math.cos(state.lat*D2R)))*Math.sin(brg*D2R),
+    altM, spdK:spd
+  });
+  state.planes=[ mk('AI127',  state.heading,            12,  9500, 830,  70),
+                 mk('UAE202',(state.heading+30)%360,    20, 11000, 870, 210),
+                 mk('N421SC',(state.heading-55+360)%360, 6,  1800, 280, 320) ];
+  state.routes={ 'AI127':'DEL → ORD', 'UAE202':'DXB → JFK', 'N421SC':'' };
+  setStatus('demo contacts loaded');
+}
+
+/* ---------------- enrich ---------------- */
+function enrich(){
+  const out=[];
+  for(const p of state.planes){
+    const dist=haversine(state.lat,state.lon,p.lat,p.lon);
+    const brg=bearingTo(state.lat,state.lon,p.lat,p.lon);
+    const elev=Math.atan2(p.altM, dist)/D2R;
+    const dAz=wrap180(brg-state.heading);
+    const dEl=elev-state.pitch;
+    out.push({...p,dist,brg,elev,dAz,dEl,ang:Math.hypot(dAz,dEl)});
+  }
+  out.sort((a,b)=>a.ang-b.ang);
+  return out;
+}
+
+/* ---------------- render ---------------- */
+const $=id=>document.getElementById(id);
+function setStatus(t){ $('status').textContent=t; }
+const PLANE_SVG='<svg viewBox="0 0 24 24"><path d="M21 16v-2l-8-5V3.5a1.5 1.5 0 0 0-3 0V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5z"/></svg>';
+
+function renderRibbon(){
+  const rb=$('ribbon'); rb.innerHTML='';
+  const pxPerDeg=520/80;
+  const names={0:'N',45:'NE',90:'E',135:'SE',180:'S',225:'SW',270:'W',315:'NW'};
+  for(let d=-60;d<=60;d+=5){
+    const deg=((state.heading+d)%360+360)%360;
+    const x=260+d*pxPerDeg;
+    const major=deg%45===0;
+    const t=document.createElement('div');
+    t.className='tick'+(major?' major':''); t.style.left=x+'px';
+    rb.appendChild(t);
+    if(major){
+      const l=document.createElement('div');
+      l.className='tickLabel'; l.style.left=x+'px';
+      l.textContent=names[deg]??deg;
+      rb.appendChild(l);
+    }
+  }
+  $('hdgReadout').textContent='HDG '+String(Math.round(state.heading)).padStart(3,'0')+'°';
+}
+
+let sweep=0;
+function renderScope(list){
+  const cv=$('scopeCanvas'), ctx=cv.getContext('2d');
+  const C=110, r=100;
+  ctx.clearRect(0,0,220,220);
+  ctx.strokeStyle='rgba(255,200,120,.45)'; ctx.lineWidth=2;
+  ctx.beginPath(); ctx.arc(C,C,r,0,7); ctx.stroke();
+  ctx.strokeStyle='rgba(255,200,120,.18)';
+  ctx.beginPath(); ctx.arc(C,C,r*0.5,0,7); ctx.stroke();
+  // FOV wedge (what you're facing is UP on the scope)
+  ctx.fillStyle='rgba(159,242,255,.10)';
+  ctx.beginPath(); ctx.moveTo(C,C);
+  ctx.arc(C,C,r,(-90-FOV_H/2)*D2R,(-90+FOV_H/2)*D2R); ctx.fill();
+  // sweep
+  sweep=(sweep+1.6)%360;
+  const sg=ctx.createConicGradient?ctx.createConicGradient((sweep-90)*D2R,C,C):null;
+  if(sg){ sg.addColorStop(0,'rgba(255,200,120,.30)'); sg.addColorStop(.08,'rgba(255,200,120,0)'); sg.addColorStop(1,'rgba(255,200,120,0)');
+    ctx.fillStyle=sg; ctx.beginPath(); ctx.moveTo(C,C); ctx.arc(C,C,r,0,7); ctx.fill(); }
+  // contacts (rotated so heading = up)
+  for(const p of list){
+    const rel=(p.brg-state.heading)*D2R - Math.PI/2;
+    const rr=Math.min(p.dist/1000,SCOPE_KM)/SCOPE_KM*r*0.92;
+    const x=C+rr*Math.cos(rel), y=C+rr*Math.sin(rel);
+    ctx.fillStyle = p._lock ? '#9ff2ff' : '#ffc877';
+    ctx.shadowColor=ctx.fillStyle; ctx.shadowBlur=8;
+    ctx.beginPath(); ctx.arc(x,y,p._lock?5:3.5,0,7); ctx.fill();
+    ctx.shadowBlur=0;
+  }
+  // center
+  ctx.fillStyle='#9ff2ff'; ctx.beginPath(); ctx.arc(C,C,3,0,7); ctx.fill();
+}
+
+function render(){
+  renderRibbon();
+  if(state.lat==null){ requestAnimationFrame(render); return; }
+
+  const list=enrich();
+  // LOCK RULE: card only when a plane is inside the reticle
+  const sel = (list.length && list[0].ang<=LOCK_DEG) ? list[0] : null;
+  list.forEach(p=>p._lock = sel && p.hex===sel.hex);
+
+  const cont=$('planes'); cont.innerHTML='';
+  $('counter').textContent = list.length ? list.length+' contacts' : '';
+
+  for(const p of list){
+    if(Math.abs(p.dAz)>FOV_H/2 || Math.abs(p.dEl)>FOV_V/2) continue;
+    const x=300+(p.dAz/(FOV_H/2))*290;
+    const y=300-(p.dEl/(FOV_V/2))*270;
+    const m=document.createElement('div');
+    m.className='planeMark'+(p._lock?' sel':'');
+    m.style.left=x+'px'; m.style.top=y+'px';
+    m.innerHTML='<div style="transform:rotate('+(wrap180(p.trk-state.heading))+'deg)">'+PLANE_SVG+'</div><span class="cs">'+p.cs+'</span>';
+    cont.appendChild(m);
+  }
+
+  renderScope(list);
+
+  const card=$('card'), ret=$('reticle'), arrow=$('turnArrow');
+  if(sel){
+    ret.classList.add('lock');
+    card.classList.add('show');
+    arrow.style.display='none';
+    $('cs').textContent=sel.cs;
+    const rt=state.routes[sel.cs];
+    $('route').textContent = rt ? rt : (rt===''?'ROUTE UNKNOWN':'FINDING ROUTE…');
+    $('alt').textContent=Math.round(sel.altM/0.3048/100)*100+' FT';
+    $('spd').textContent=sel.spdK+' KM/H';
+    $('dist').textContent=(sel.dist/1000).toFixed(1)+' KM';
+    $('dir').textContent=Math.round(sel.brg)+'°';
+    setStatus('');
+  } else {
+    ret.classList.remove('lock');
+    card.classList.remove('show');
+    if(list.length){
+      const n=list[0];
+      setStatus('nearest '+n.cs+' — turn '+(wrap180(n.brg-state.heading)>0?'right':'left'));
+      if(Math.abs(n.dAz)>FOV_H/2){
+        arrow.style.display='block';
+        arrow.style.left=n.dAz>0?'552px':'16px';
+        arrow.style.transform='translateY(-50%)'+(n.dAz>0?'':' scaleX(-1)');
+      } else arrow.style.display='none';
+    } else { setStatus('scanning sky…'); arrow.style.display='none'; }
+  }
+  requestAnimationFrame(render);
+}
+
+/* ---------------- input ---------------- */
+window.addEventListener('keydown',e=>{
+  if(state.sim){
+    if(e.key==='ArrowLeft')  state.heading=(state.heading-3+360)%360;
+    if(e.key==='ArrowRight') state.heading=(state.heading+3)%360;
+    if(e.key==='ArrowUp')    state.pitch=Math.min(85,state.pitch+2);
+    if(e.key==='ArrowDown')  state.pitch=Math.max(-10,state.pitch-2);
+    if(e.key==='p'||e.key==='P') demoPlanes();
+  }
+});
+
+/* ---------------- fit stage to any screen ---------------- */
+function fit(){
+  const s=Math.min(window.innerWidth/600, window.innerHeight/600);
+  document.getElementById('app').style.transform='scale('+s+')';
+}
+window.addEventListener('resize', fit); fit();
+
+/* ---------------- touch: drag to look ---------------- */
+let tX=0,tY=0;
+window.addEventListener('touchstart',e=>{
+  const t=e.touches[0]; tX=t.clientX; tY=t.clientY;
+},{passive:true});
+window.addEventListener('touchmove',e=>{
+  const t=e.touches[0];
+  const dx=t.clientX-tX, dy=t.clientY-tY;
+  if(state.sim){
+    state.heading=(state.heading - dx*0.3 + 360)%360;
+    state.pitch=Math.max(-10,Math.min(85,state.pitch + dy*0.22));
+  }
+  tX=t.clientX; tY=t.clientY;
+  e.preventDefault();
+},{passive:false});
+
+/* ---------------- boot ---------------- */
+startGPS();
+startOrientation();
+setInterval(fetchPlanes, FETCH_MS);
+setTimeout(fetchPlanes, 1200);
+render();
+</script>
+</body>
+</html>
